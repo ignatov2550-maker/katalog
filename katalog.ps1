@@ -55,6 +55,19 @@ $Html = Join-Path $Root 'katalog-v2.html'
 $VerFile = Join-Path $Root 'version.json'
 $LogFile = Join-Path $env:TEMP 'katalog-selftest.txt'
 
+# --- токен GitHub (необязательно): включает полную сверку звёзд и дат push при запуске ---
+# Берётся из переменной окружения GITHUB_TOKEN / GH_TOKEN или из файла %LOCALAPPDATA%\KatalogViewer\token.txt
+$GhToken = ''
+try {
+    if ($env:GITHUB_TOKEN) { $GhToken = [string]$env:GITHUB_TOKEN }
+    elseif ($env:GH_TOKEN) { $GhToken = [string]$env:GH_TOKEN }
+    else {
+        $tokenFile = Join-Path $env:LOCALAPPDATA 'KatalogViewer\token.txt'
+        if (Test-Path -LiteralPath $tokenFile) { $GhToken = ((Get-Content -LiteralPath $tokenFile -Raw) -split "`r?`n")[0].Trim() }
+    }
+} catch { $GhToken = '' }
+$GhToken = $GhToken.Trim()
+
 function Say([string]$msg) {
     Write-Output $msg
     try { Add-Content -LiteralPath $LogFile -Value $msg -Encoding UTF8 } catch {}
@@ -507,6 +520,9 @@ $wv.add_CoreWebView2InitializationCompleted({
             else { $state.NavError = [string]$ne.WebErrorStatus; $status.Text = 'страница не загрузилась: ' + $ne.WebErrorStatus }
             $state.Title = $ns.DocumentTitle
         } catch {}
+        if ($ne.IsSuccess -and $GhToken) {
+            try { $core.PostWebMessageAsJson((@{ type = 'token'; value = $GhToken } | ConvertTo-Json -Compress)) } catch {}
+        }
     })
     $state.Inited = $true
     $core.Navigate('https://katalog.local/katalog-v2.html')
