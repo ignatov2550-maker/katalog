@@ -255,6 +255,131 @@ try {
     exit 0
 }
 
+# --- тихая установка выбранных программ (winget) + ярлыки на рабочем столе ---
+function Show-InstallWindow {
+    param($Job, [string]$LogFile, [int]$Total)
+    $xaml2 = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Установка программ" Width="800" Height="560" MinWidth="560" MinHeight="360"
+        WindowStartupLocation="CenterOwner" Background="#EEF1F0">
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="#0B7A5C" Padding="14,10">
+      <DockPanel>
+        <TextBlock Foreground="White" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" Text="Тихая установка выбранных программ"/>
+        <TextBlock x:Name="Stat" DockPanel.Dock="Right" Foreground="#D9F2EA" FontSize="12" VerticalAlignment="Center" Text=""/>
+      </DockPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" Background="#F7F9F8" BorderBrush="#E0E5E2" BorderThickness="0,1,0,0" Padding="12,8">
+      <DockPanel LastChildFill="False">
+        <TextBlock Foreground="#5D6B65" FontSize="11.5" VerticalAlignment="Center" MaxWidth="480" TextWrapping="Wrap"
+                   Text="Установка идёт через winget install --silent. Если система попросит права администратора — подтвердите UAC. Новые ярлыки из меню «Пуск» копируются на рабочий стол."/>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button x:Name="StopBtn" Content="Остановить" Margin="0,0,8,0" Padding="12,5"/>
+          <Button x:Name="CloseBtn" Content="Закрыть" Padding="12,5" IsEnabled="False"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <TextBox x:Name="Log" Margin="12" FontFamily="Consolas" FontSize="12" IsReadOnly="True" TextWrapping="Wrap"
+             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="White" BorderBrush="#E0E5E2"/>
+  </DockPanel>
+</Window>
+'@
+    $w = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader ([xml]$xaml2)))
+    try { $w.Owner = $win } catch {}
+    $logBox = $w.FindName('Log'); $stat = $w.FindName('Stat')
+    $closeBtn = $w.FindName('CloseBtn'); $stopBtn = $w.FindName('StopBtn')
+    $stat.Text = "0 из $Total"
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromMilliseconds(600)
+    $timer.Add_Tick({
+        try {
+            if (Test-Path -LiteralPath $LogFile) {
+                $txt = Get-Content -LiteralPath $LogFile -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+                if ($null -ne $txt -and $txt -ne $logBox.Text) { $logBox.Text = $txt; $logBox.ScrollToEnd() }
+            }
+            $st = $Job.State
+            $okCount = ([regex]::Matches([string]$logBox.Text, '(?m)^OK ')).Count
+            if ($st -in @('Completed', 'Failed', 'Stopped')) {
+                $timer.Stop()
+                $closeBtn.IsEnabled = $true
+                $stopBtn.IsEnabled = $false
+                $stat.Text = "готово: $okCount из $Total"
+            } else { $stat.Text = "$okCount из $Total" }
+        } catch {}
+    })
+    $timer.Start()
+    $closeBtn.Add_Click({ try { $w.Close() } catch {} })
+    $stopBtn.Add_Click({
+        try { Stop-Job -Job $Job -ErrorAction SilentlyContinue } catch {}
+        try { $timer.Stop() } catch {}
+        try { $closeBtn.IsEnabled = $true; $stopBtn.IsEnabled = $false } catch {}
+    })
+    $w.Add_Closed({ try { $timer.Stop() } catch {} })
+    [void]$w.ShowDialog()
+    try { Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue } catch {}
+}
+
+function Start-CatalogInstall {
+    param($Items)
+    $names = @($Items | ForEach-Object { [string]$_.name } | Where-Object { $_ })
+    if (-not $names.Count) { return }
+    $logFile = Join-Path $env:TEMP 'katalog-install.log'
+    Remove-Item -LiteralPath $logFile -Force -ErrorAction SilentlyContinue
+    $job = Start-Job -ArgumentList (,$names) -ScriptBlock {
+        param($names)
+        $log = Join-Path $env:TEMP 'katalog-install.log'
+        function Say([string]$m) { Add-Content -LiteralPath $log -Value $m -Encoding UTF8 }
+        function Find-Id([string]$n) {
+            $lines = & winget search --name "$n" --source winget --accept-source-agreements 2>$null
+            $sep = $false
+            foreach ($l in $lines) {
+                if ($l -match '^\s*-{3,}') { $sep = $true; continue }
+                if (-not $sep) { continue }
+                $parts = @(($l.Trim() -split '\s+') | Where-Object { $_ })
+                if ($parts.Count -ge 2) { return $parts[$parts.Count - 2] }
+            }
+            return $null
+        }
+        function Get-LnkSet {
+            $roots = @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs")
+            $set = @{}
+            foreach ($r in $roots) {
+                if (Test-Path $r) { Get-ChildItem $r -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { $set[$_.FullName] = $true } }
+            }
+            return $set
+        }
+        if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Say 'ОШИБКА: winget не найден (поставьте «App Installer» из Microsoft Store)'
+            return
+        }
+        Say ("Начало: " + (Get-Date -Format 'HH:mm:ss') + ', программ: ' + $names.Count)
+        foreach ($n in $names) {
+            Say "== $n"
+            $id = Find-Id $n
+            if (-not $id) { Say "ПРОПУСК $n"; Say '   не найдено в winget'; continue }
+            Say "   winget id: $id"
+            $before = Get-LnkSet
+            & winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { Say ('   ' + [string]$_) }
+            $code = $LASTEXITCODE
+            Start-Sleep -Milliseconds 900
+            $after = Get-LnkSet
+            $new = @($after.Keys | Where-Object { -not $before.ContainsKey($_) })
+            $desk = [Environment]::GetFolderPath('Desktop')
+            if ($new.Count -gt 0) {
+                foreach ($p in $new) {
+                    try { Copy-Item -LiteralPath $p -Destination (Join-Path $desk (Split-Path -Leaf $p)) -Force; Say ('   ярлык на рабочем столе: ' + (Split-Path -Leaf $p)) }
+                    catch { Say ('   ярлык не скопирован: ' + $_.Exception.Message) }
+                }
+            } elseif ($code -eq 0) {
+                Say '   ярлык в меню «Пуск» не появился — программа может их не создавать'
+            }
+            if ($code -eq 0) { Say "OK $n" } else { Say "ОШИБКА $n (winget код $code)" }
+        }
+        Say '— завершено —'
+    }
+    Show-InstallWindow -Job $job -LogFile $logFile -Total $names.Count
+}
+
 # --- WPF-окно ---
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -335,7 +460,12 @@ $wv.add_CoreWebView2InitializationCompleted({
     })
     $core.add_WebMessageReceived({
         param($ws, $we)
-        if ($SelfTest) { Say ("page: " + $we.WebMessageAsJson) }
+        $raw = $we.WebMessageAsJson
+        if ($SelfTest) { Say ("page: " + $raw) }
+        try {
+            $msg = $raw | ConvertFrom-Json
+            if ($msg -and $msg.type -eq 'install' -and $msg.items) { Start-CatalogInstall -Items @($msg.items) }
+        } catch { if ($SelfTest) { Say ('msg err: ' + $_.Exception.Message) } }
     })
     $core.add_NavigationCompleted({
         param($ns, $ne)
