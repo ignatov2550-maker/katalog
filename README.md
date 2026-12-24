@@ -63,7 +63,14 @@ $f='D:\path\katalog-v2.html'; $j='D:\path\katalog-v2.json'
 [pscustomobject]@{ name='katalog-v2.json'; size=(Get-Item $j).Length; sha256=(Get-FileHash $j -Algorithm SHA256).Hash.ToLower() }
 ```
 
-## Что внутри каталога
+## Установка выбранных программ
+
+1. Отмечай программы галочкой **☐** на карточке, в списке или в таблице — выбор сохраняется в браузере.
+2. Внизу появляется панель «Выбрано для установки: N» → кнопка **📥 Установить**.
+3. В окне `katalog.ps1` (PowerShell + WebView2) открывается окно установки: имя каждой программы ищется в winget (`winget search --name`), затем выполняется `winget install --id <id> --exact --silent --accept-package-agreements --accept-source-agreements`, и новые ярлыки, появившиеся в меню «Пуск», копируются на рабочий стол. Если система попросит права администратора — подтверди UAC.
+4. В обычном браузере установка невозможна — вместо неё диалог предлагает скачать `katalog-install.ps1` с теми же командами (запуск: `powershell -ExecutionPolicy Bypass -File .\katalog-install.ps1`).
+
+Если программы нет в winget — в логе будет «ПРОПУСК»; тогда скачай её со страницы релизов (кнопка «Скачать» в карточке).
 
 ## Что внутри каталога
 
