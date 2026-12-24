@@ -42,7 +42,7 @@ if ($isCore -or -not $isSta) {
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Html = Join-Path $Root 'katalog-v2.html'
-$Json = Join-Path $Root 'katalog-v2.json'
+
 $VerFile = Join-Path $Root 'version.json'
 $LogFile = Join-Path $env:TEMP 'katalog-selftest.txt'
 
