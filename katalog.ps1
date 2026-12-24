@@ -19,7 +19,9 @@ param(
     [string]$Site = 'https://raw.githubusercontent.com/ignatov2550-maker/katalog/main/',
     [switch]$Edge,
     [switch]$NoUpdate,
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    [switch]$SaveToken,
+    [switch]$ClearToken
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,6 +46,8 @@ if ($isCore -or -not $isSta) {
     if ($Edge) { $argList += '-Edge' }
     if ($NoUpdate) { $argList += '-NoUpdate' }
     if ($SelfTest) { $argList += '-SelfTest' }
+    if ($SaveToken) { $argList += '-SaveToken' }
+    if ($ClearToken) { $argList += '-ClearToken' }
     $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru -Wait:$SelfTest
     if ($SelfTest) { exit $p.ExitCode }
     exit 0
@@ -56,17 +60,65 @@ $VerFile = Join-Path $Root 'version.json'
 $LogFile = Join-Path $env:TEMP 'katalog-selftest.txt'
 
 # --- токен GitHub (необязательно): включает полную сверку звёзд и дат push при запуске ---
-# Берётся из переменной окружения GITHUB_TOKEN / GH_TOKEN или из файла %LOCALAPPDATA%\KatalogViewer\token.txt
-$GhToken = ''
-try {
-    if ($env:GITHUB_TOKEN) { $GhToken = [string]$env:GITHUB_TOKEN }
-    elseif ($env:GH_TOKEN) { $GhToken = [string]$env:GH_TOKEN }
-    else {
-        $tokenFile = Join-Path $env:LOCALAPPDATA 'KatalogViewer\token.txt'
-        if (Test-Path -LiteralPath $tokenFile) { $GhToken = ((Get-Content -LiteralPath $tokenFile -Raw) -split "`r?`n")[0].Trim() }
+# Порядок поиска: переменные окружения GITHUB_TOKEN / GH_TOKEN, зашифрованный файл
+# %LOCALAPPDATA%\KatalogViewer\token.dat (DPAPI, читает только ваш пользователь Windows),
+# обычный token.txt рядом, «gh auth token» (если установлен GitHub CLI).
+function Get-DpapiToken {
+    try {
+        $dat = Join-Path $env:LOCALAPPDATA 'KatalogViewer\token.dat'
+        if (-not (Test-Path -LiteralPath $dat)) { return '' }
+        Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
+        $enc = [IO.File]::ReadAllBytes($dat)
+        $plain = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+        return ([Text.Encoding]::UTF8.GetString($plain)).Trim()
+    } catch { return '' }
+}
+function Save-DpapiToken([string]$value) {
+    $dir = Join-Path $env:LOCALAPPDATA 'KatalogViewer'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
+    $bytes = [Text.Encoding]::UTF8.GetBytes($value.Trim())
+    $enc = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+    [IO.File]::WriteAllBytes((Join-Path $dir 'token.dat'), $enc)
+}
+function Get-GhToken {
+    try { if ($env:GITHUB_TOKEN) { return ([string]$env:GITHUB_TOKEN).Trim() } } catch {}
+    try { if ($env:GH_TOKEN) { return ([string]$env:GH_TOKEN).Trim() } } catch {}
+    $t = Get-DpapiToken
+    if ($t) { return $t }
+    try {
+        $tf = Join-Path $env:LOCALAPPDATA 'KatalogViewer\token.txt'
+        if (Test-Path -LiteralPath $tf) { $t = ((Get-Content -LiteralPath $tf -Raw) -split "`r?`n")[0].Trim(); if ($t) { return $t } }
+    } catch {}
+    try {
+        if (Get-Command gh -ErrorAction SilentlyContinue) {
+            $t = (& gh auth token 2>$null | Select-Object -First 1)
+            if ($t) { return ([string]$t).Trim() }
+        }
+    } catch {}
+    return ''
+}
+if ($ClearToken) {
+    foreach ($f in @('token.dat', 'token.txt')) {
+        $fp = Join-Path $env:LOCALAPPDATA ("KatalogViewer\" + $f)
+        if (Test-Path -LiteralPath $fp) { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue }
     }
-} catch { $GhToken = '' }
-$GhToken = $GhToken.Trim()
+    Write-Output 'Токен удалён из KatalogViewer (token.dat и token.txt).'
+    exit 0
+}
+if ($SaveToken) {
+    $sec = Read-Host 'Вставьте токен GitHub (ввод не отображается)' -AsSecureString
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+    $plain = ([string]$plain).Trim()
+    if (-not $plain) { Write-Output 'Пусто — сохранение отменено.'; exit 1 }
+    Save-DpapiToken $plain
+    $oldTxt = Join-Path $env:LOCALAPPDATA 'KatalogViewer\token.txt'
+    if (Test-Path -LiteralPath $oldTxt) { Remove-Item -LiteralPath $oldTxt -Force -ErrorAction SilentlyContinue }
+    Write-Output 'Токен сохранён в защищённом виде: DPAPI, расшифровать может только ваш пользователь Windows на этом компьютере.'
+    exit 0
+}
+$GhToken = Get-GhToken
 
 function Say([string]$msg) {
     Write-Output $msg
@@ -580,7 +632,7 @@ if ($SelfTest) {
         $probe.Stop()
         try {
             if ($wv.CoreWebView2) {
-                $js = "window.chrome.webview.postMessage(JSON.stringify({cards: document.querySelectorAll('.card').length, rows: document.querySelectorAll('.lrow').length, tabs: document.querySelectorAll('[data-col]').length, saved: (function(){ try { return localStorage.getItem('katalog.v2.state') ? 1 : 0 } catch(e) { return 'no-ls' } })(), toast: (document.getElementById('toast') ? document.getElementById('toast').textContent : ''), banner: (function(){var b=document.getElementById('updBanner'); return (b && !b.hidden) ? b.textContent.slice(0,90) : '';})(), hash: location.hash}))"
+                $js = "window.chrome.webview.postMessage(JSON.stringify({cards: document.querySelectorAll('.card').length, rows: document.querySelectorAll('.lrow').length, tabs: document.querySelectorAll('[data-col]').length, saved: (function(){ try { return localStorage.getItem('katalog.v2.state') ? 1 : 0 } catch(e) { return 'no-ls' } })(), toast: (document.getElementById('toast') ? document.getElementById('toast').textContent : ''), banner: (function(){var b=document.getElementById('updBanner'); return (b && !b.hidden) ? b.textContent.slice(0,90) : '';})(), hash: location.hash, token: (window.__katalogTokenSet ? 1 : 0)}))"
                 [void]$wv.CoreWebView2.ExecuteScriptAsync($js)
             }
         } catch { Say ('probe err: ' + $_.Exception.Message) }
