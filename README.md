@@ -18,6 +18,7 @@
 | `katalog-v2.json` | та же база в JSON: `meta → collections → categories → items` (поля: `name, repo, description, stars, contributors, activePerMonth, releaseDate, pushedAt, language, index, license, topics, site, preview, note, russian, archived, proprietary`) |
 | `version.json` | манифест версии для обновления: `version`, `built`, `minVersion`, `notes`, `files[{name, size, sha256}]` |
 | `katalog.ps1` | запуск каталога в отдельном окне (WPF + WebView2), по духу как WinUtil |
+| `index.html` | короткая страница-редирект для GitHub Pages: корень сайта сразу открывает `katalog-v2.html` |
 | `README.md` | этот файл |
 
 ## Как открыть
