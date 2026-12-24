@@ -24,6 +24,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Windows PowerShell 5.1: если скрипт запустили из PowerShell 7, в PSModulePath попадают пути от 7 —
+# из-за этого в 5.1 не находятся встроенные модули (Get-FileHash, Expand-Archive и т. п.)
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    $sysMods = Join-Path $env:SystemRoot 'system32\WindowsPowerShell\v1.0\Modules'
+    $docMods = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules'
+    $pfMods = Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules'
+    $env:PSModulePath = (@($docMods, $pfMods, $sysMods) | Where-Object { Test-Path -LiteralPath $_ }) -join ';'
+}
+
 # --- Windows PowerShell 5.1 (STA) ---
 $isCore = ($PSVersionTable.PSEdition -eq 'Core')
 $isSta = ([Threading.Thread]::CurrentThread.GetApartmentState() -eq [Threading.ApartmentState]::STA)
@@ -329,16 +338,31 @@ function Start-CatalogInstall {
         param($names)
         $log = Join-Path $env:TEMP 'katalog-install.log'
         function Say([string]$m) { Add-Content -LiteralPath $log -Value $m -Encoding UTF8 }
-        function Find-Id([string]$n) {
-            $lines = & winget search --name "$n" --source winget --accept-source-agreements 2>$null
-            $sep = $false
-            foreach ($l in $lines) {
-                if ($l -match '^\s*-{3,}') { $sep = $true; continue }
-                if (-not $sep) { continue }
-                $parts = @(($l.Trim() -split '\s+') | Where-Object { $_ })
-                if ($parts.Count -ge 2) { return $parts[$parts.Count - 2] }
-            }
-            return $null
+function Find-Id([string]$n) {
+          $lines = & winget search --name "$n" --source winget --accept-source-agreements --disable-interactivity 2>$null
+          $hdr = $null; $sep = $false; $rows = @()
+          foreach ($l in $lines) {
+            if (-not $hdr -and $l -match '^\s*Name\s+Id\s+Version') { $hdr = $l; continue }
+            if ($l -match '^\s*-{3,}') { $sep = $true; continue }
+            if ($sep -and $l.Trim()) { $rows += $l }
+          }
+          if (-not $rows.Count -or -not $hdr) { return $null }
+          $idStart = $hdr.IndexOf('Id'); $verStart = $hdr.IndexOf('Version')
+          if ($idStart -lt 0) { return $null }
+          $list = @()
+          foreach ($r in $rows) {
+            if ($r.Length -le $idStart) { continue }
+            $id = if ($verStart -gt $idStart -and $r.Length -gt $verStart) { $r.Substring($idStart, $verStart - $idStart).Trim() } else { ($r.Substring($idStart) -split '\s+')[0] }
+            $nm = $r.Substring(0, [Math]::Min($idStart, $r.Length)).Trim()
+            if ($id) { $list += New-Object psobject -Property @{ Name = $nm; Id = $id } }
+          }
+          if (-not $list.Count) { return $null }
+          $key = ($n -replace '[^\w]', '').ToLower()
+          $exact = @($list | Where-Object { $_.Name -and (($_.Name -replace '[^\w]', '').ToLower() -eq $key) })
+          if ($exact.Count) { return $exact[0].Id }
+          $byId = @($list | Where-Object { $_.Id -match ('(^|\.)' + [regex]::Escape($key) + '$') })
+          if ($byId.Count) { return $byId[0].Id }
+          return $null
         }
         function Get-LnkSet {
             $roots = @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs")
@@ -452,7 +476,11 @@ $wv.add_CoreWebView2InitializationCompleted({
     try { $core.SetVirtualHostNameToFolderMapping('katalog.local', $Root, [Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind]::Allow) } catch {}
     $core.add_DownloadStarting({
         param($ds, $de)
-        try { $de.ResultFilePath = (Join-Path $Root (Split-Path -Leaf $de.ResultFilePath)) } catch {}
+        try {
+            $leaf = Split-Path -Leaf $de.ResultFilePath
+            if ($leaf -match '^(katalog-v2\.html|version\.json)$') { $leaf = "$leaf.download" }
+            $de.ResultFilePath = (Join-Path $Root $leaf)
+        } catch {}
     })
     $core.add_NewWindowRequested({
         param($ns, $ne)
@@ -465,6 +493,11 @@ $wv.add_CoreWebView2InitializationCompleted({
         try {
             $msg = $raw | ConvertFrom-Json
             if ($msg -and $msg.type -eq 'install' -and $msg.items) { Start-CatalogInstall -Items @($msg.items) }
+            if ($msg -and $msg.type -eq 'update') {
+                $updRes = Update-FromSite
+                try { $status.Text = $updRes } catch {}
+                if ($updRes -like 'обновлено*' -and $wv.CoreWebView2) { try { $wv.Reload() } catch {} }
+            }
         } catch { if ($SelfTest) { Say ('msg err: ' + $_.Exception.Message) } }
     })
     $core.add_NavigationCompleted({
