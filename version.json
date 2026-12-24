@@ -1,8 +1,8 @@
 {
   "schema": 2,
   "channel": "stable",
-  "version": "2026-12-24.1049",
-  "built": "2026-12-24T10:49:56Z",
+  "version": "2026-12-24.1053",
+  "built": "2026-12-24T10:53:22Z",
   "minVersion": "2026-12-01.0000",
   "primary": "katalog-v2.html",
   "notes": [
@@ -12,7 +12,7 @@
     {
       "name": "katalog-v2.html",
       "size": 1303475,
-      "sha256": "f1d1e002e21435364a6df5598f58fd501a9222300315c98dc99ee3bf801ec305"
+      "sha256": "dd86fce36a7ca0092624b2d7296b71a05b7363bfceb55e72ce5ab2c4c1216d3d"
     },
     {
       "name": "katalog-v2.json",
