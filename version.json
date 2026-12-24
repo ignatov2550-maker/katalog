@@ -1,0 +1,23 @@
+{
+  "schema": 2,
+  "channel": "stable",
+  "version": "2026-12-24.1049",
+  "built": "2026-12-24T10:49:56Z",
+  "minVersion": "2026-12-01.0000",
+  "primary": "katalog-v2.html",
+  "notes": [
+    "Опубликовано на GitHub: raw-ссылки на version.json и файлы, страница на GitHub Pages"
+  ],
+  "files": [
+    {
+      "name": "katalog-v2.html",
+      "size": 1303475,
+      "sha256": "f1d1e002e21435364a6df5598f58fd501a9222300315c98dc99ee3bf801ec305"
+    },
+    {
+      "name": "katalog-v2.json",
+      "size": 1823965,
+      "sha256": "4c68c33db130380c71894060c32d112b0630b9dc6e678013c1ad3ca4649dd1c3"
+    }
+  ]
+}
