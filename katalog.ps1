@@ -92,7 +92,7 @@ function Update-FromSite {
         try { $remote = Get-Content -LiteralPath $localManifest -Raw -Encoding UTF8 | ConvertFrom-Json }
         catch { return 'не удалось прочитать манифест: ' + $_.Exception.Message }
     } else {
-        try { $remote = Invoke-RestMethod -Uri "$manifestUri?ts=$ts" -TimeoutSec 20 }
+        try { $remote = Invoke-RestMethod -Uri "${manifestUri}?ts=$ts" -TimeoutSec 20 }
         catch { return 'сайт недоступен: ' + $_.Exception.Message }
     }
 
