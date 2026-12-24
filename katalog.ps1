@@ -307,6 +307,7 @@ if (-not (Test-Path -LiteralPath $Html)) {
     if (-not $SelfTest) { [void](Read-Host 'Enter — закрыть') }
     exit 2
 }
+if ($SelfTest) { Say ('token: ' + $(if ($GhToken) { 'найден (' + $GhToken.Length + ' симв.)' } else { 'не найден' })) }
 $siteMsg = Update-FromSite
 Say $siteMsg
 
@@ -557,7 +558,16 @@ $wv.add_CoreWebView2InitializationCompleted({
         if ($SelfTest) { Say ("page: " + $raw) }
         try {
             $msg = $raw | ConvertFrom-Json
+            if ($msg -is [string]) { $msg = $msg | ConvertFrom-Json }
             if ($msg -and $msg.type -eq 'install' -and $msg.items) { Start-CatalogInstall -Items @($msg.items) }
+            if ($msg -and $msg.type -eq 'needToken') {
+                if ($GhToken) {
+                    try {
+                        $wv.CoreWebView2.PostWebMessageAsJson((@{ type = 'token'; value = $GhToken } | ConvertTo-Json -Compress))
+                        if ($SelfTest) { Say 'token: отправлен странице' }
+                    } catch { if ($SelfTest) { Say ('token: ошибка отправки — ' + $_.Exception.Message) } }
+                } elseif ($SelfTest) { Say 'token: пуст' }
+            }
             if ($msg -and $msg.type -eq 'update') {
                 $updRes = Update-FromSite
                 try { $status.Text = $updRes } catch {}
